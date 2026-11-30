@@ -1,6 +1,7 @@
 """Single-page Streamlit plot digitizer."""
 
 from hashlib import sha256
+from html import escape
 
 from PIL import ImageDraw
 import streamlit as st
@@ -8,6 +9,7 @@ from streamlit_image_coordinates import streamlit_image_coordinates
 
 from plot_digitizer.click_canvas import show_click_canvas
 from plot_digitizer.core import pixel_to_value, points_csv, validate_calibration
+from plot_digitizer.datasets import dataset_name_available, datasets_csv, make_dataset
 from plot_digitizer.images import decode_plot_image
 from plot_digitizer.known_points import fit_known_points
 
@@ -34,8 +36,15 @@ if st.session_state.get("image_id") != image_id:
     st.session_state.calibration = []
     st.session_state.known_references = []
     st.session_state.known_digitizing = False
-    st.session_state.points = []
+    st.session_state.datasets = [make_dataset(1, "Dataset 1")]
+    st.session_state.active_dataset_id = 1
+    st.session_state.next_dataset_id = 2
     st.session_state.last_click_time = None
+
+if "datasets" not in st.session_state:
+    st.session_state.datasets = [make_dataset(1, "Dataset 1")]
+    st.session_state.active_dataset_id = 1
+    st.session_state.next_dataset_id = 2
 
 image = st.session_state.image
 plot_col, controls_col = st.columns([3, 2], gap="large")
@@ -43,8 +52,13 @@ plot_col.subheader("Graph")
 controls_col.subheader("2. Calibrate the graph")
 
 
+def clear_all_dataset_points() -> None:
+    for dataset in st.session_state.datasets:
+        dataset.points.clear()
+
+
 def method_changed() -> None:
-    st.session_state.points = []
+    clear_all_dataset_points()
     st.session_state.known_digitizing = False
 
 
@@ -80,7 +94,7 @@ if method == "Axis intersection and references":
 
     if controls_col.button("Reset calibration and points"):
         calibration.clear()
-        st.session_state.points.clear()
+        clear_all_dataset_points()
         st.rerun()
 
     if len(calibration) < 3:
@@ -113,10 +127,10 @@ else:
             st.session_state.known_digitizing = False
             st.rerun()
     with clear:
-        if st.button("Clear known points and data", disabled=not known_references and not st.session_state.points):
+        if st.button("Clear known points and data", disabled=not known_references and all(not d.points for d in st.session_state.datasets)):
             known_references.clear()
             st.session_state.known_digitizing = False
-            st.session_state.points.clear()
+            clear_all_dataset_points()
             st.rerun()
 
     try:
@@ -137,6 +151,82 @@ else:
         st.session_state.known_digitizing = True
         st.rerun()
 
+controls_col.subheader("3. Datasets")
+datasets = st.session_state.datasets
+
+
+def active_dataset():
+    return next(dataset for dataset in st.session_state.datasets if dataset.id == st.session_state.active_dataset_id)
+
+
+def add_dataset(name_key: str) -> None:
+    name = st.session_state[name_key].strip()
+    if not dataset_name_available(st.session_state.datasets, name):
+        st.session_state.dataset_error = "Enter a unique, nonempty dataset name."
+        return
+    dataset_id = st.session_state.next_dataset_id
+    st.session_state.datasets.append(make_dataset(dataset_id, name))
+    st.session_state.active_dataset_id = dataset_id
+    st.session_state.next_dataset_id += 1
+    st.session_state.dataset_error = None
+
+
+def delete_active_dataset() -> None:
+    current_id = st.session_state.active_dataset_id
+    st.session_state.datasets = [dataset for dataset in st.session_state.datasets if dataset.id != current_id]
+    st.session_state.active_dataset_id = st.session_state.datasets[0].id
+
+
+def undo_active_point() -> None:
+    active_dataset().points.pop()
+
+
+def rename_active_dataset(name_key: str) -> None:
+    name = st.session_state[name_key].strip()
+    current = active_dataset()
+    if not dataset_name_available(st.session_state.datasets, name, except_id=current.id):
+        st.session_state.dataset_error = "Enter a unique, nonempty dataset name."
+        return
+    current.name = name
+    st.session_state.dataset_error = None
+
+
+controls_col.selectbox(
+    "Active dataset for new points",
+    [dataset.id for dataset in datasets],
+    format_func=lambda dataset_id: next(
+        dataset.name
+        for dataset in datasets if dataset.id == dataset_id
+    ),
+    key="active_dataset_id",
+)
+active = active_dataset()
+controls_col.caption(f"{len(active.points)} points in {active.name}.")
+legend = " ".join(
+    f'<span style="color:{dataset.color}">●</span> {escape(dataset.name)}'
+    for dataset in datasets
+)
+controls_col.caption("Each dataset keeps its own points and color.")
+controls_col.markdown(legend, unsafe_allow_html=True)
+
+undo_col, delete_col = controls_col.columns(2)
+with undo_col:
+    st.button("Undo last point", disabled=not active.points, on_click=undo_active_point)
+with delete_col:
+    st.button("Delete dataset", disabled=len(datasets) == 1, on_click=delete_active_dataset)
+
+with controls_col.expander("Add or rename datasets"):
+    new_name_key = f"new_dataset_name_{st.session_state.next_dataset_id}"
+    with st.form("add_dataset_form"):
+        st.text_input("New dataset name", value=f"Dataset {st.session_state.next_dataset_id}", key=new_name_key)
+        st.form_submit_button("Add dataset", on_click=add_dataset, args=(new_name_key,))
+    rename_key = f"rename_dataset_{active.id}"
+    with st.form(f"rename_dataset_form_{active.id}"):
+        st.text_input("Selected dataset name", value=active.name, key=rename_key)
+        st.form_submit_button("Save name", on_click=rename_active_dataset, args=(rename_key,))
+if st.session_state.get("dataset_error"):
+    controls_col.error(st.session_state.dataset_error)
+
 display = image.copy()
 draw = ImageDraw.Draw(display)
 for index, point in enumerate(calibration if method == "Axis intersection and references" else []):
@@ -147,10 +237,11 @@ for index, (point, _, _) in enumerate(known_references if method == "Known point
     x, y = point
     draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill="#e63946", outline="white", width=2)
     draw.text((x + 8, y - 10), f"R{index}", fill="#e63946", stroke_width=2, stroke_fill="white")
-for index, point in enumerate(st.session_state.points, start=1):
-    x, y = point
-    draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#1565c0", outline="white", width=2)
-    draw.text((x + 7, y - 9), str(index), fill="#1565c0", stroke_width=2, stroke_fill="white")
+for dataset in datasets:
+    for index, point in enumerate(dataset.points, start=1):
+        x, y = point
+        draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=dataset.color, outline="white", width=2)
+        draw.text((x + 7, y - 9), str(index), fill=dataset.color, stroke_width=2, stroke_fill="white")
 
 if method == "Axis intersection and references":
     with plot_col:
@@ -164,7 +255,7 @@ if method == "Axis intersection and references":
                 calibration.append(point)
                 st.rerun()
             elif can_digitize:
-                st.session_state.points.append(point)
+                active.points.append(point)
                 st.rerun()
 else:
     with plot_col:
@@ -181,32 +272,43 @@ else:
             known_references.append((point, float(event["xValue"]), float(event["yValue"])))
             st.rerun()
         elif event["kind"] == "data" and st.session_state.known_digitizing and can_digitize:
-            st.session_state.points.append(point)
+            active.points.append(point)
             st.rerun()
 
 if can_digitize:
-    controls_col.subheader("3. Extracted points")
+    controls_col.subheader("4. Extracted points")
     try:
-        if method == "Known points anywhere":
-            values = [known_fit.value_at(point) for point in st.session_state.points]
-        else:
-            values = [
-                pixel_to_value(
-                    point,
-                    calibration[0], calibration[1], calibration[2],
-                    (x_origin, x_reference_value), (y_origin, y_reference_value),
-                    x_scale, y_scale,
-                )
-                for point in st.session_state.points
-            ]
+        rows = []
+        selected_values = []
+        for dataset in datasets:
+            for point in dataset.points:
+                if method == "Known points anywhere":
+                    value = known_fit.value_at(point)
+                else:
+                    value = pixel_to_value(
+                        point,
+                        calibration[0], calibration[1], calibration[2],
+                        (x_origin, x_reference_value), (y_origin, y_reference_value),
+                        x_scale, y_scale,
+                    )
+                rows.append((dataset.name, *value))
+                if dataset.id == active.id:
+                    selected_values.append(value)
     except ValueError as error:
         controls_col.error(str(error))
     else:
-        controls_col.dataframe([{"x": x, "y": y} for x, y in values], hide_index=True)
+        controls_col.caption(f"Showing points from {active.name}.")
+        controls_col.dataframe([{"x": x, "y": y} for x, y in selected_values], hide_index=True)
+        export_scope = controls_col.radio(
+            "CSV export",
+            ("Current dataset", "All datasets"),
+            horizontal=True,
+        )
+        selected_only = export_scope == "Current dataset"
         controls_col.download_button(
             "Download CSV",
-            data=points_csv(values),
-            file_name="digitized_points.csv",
+            data=points_csv(selected_values) if selected_only else datasets_csv(rows),
+            file_name=(f"digitized_dataset_{active.id}.csv" if selected_only else "digitized_all_datasets.csv"),
             mime="text/csv",
-            disabled=not values,
+            disabled=not (selected_values if selected_only else rows),
         )
