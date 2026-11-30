@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from plot-digitizer!")
+"""Plot digitizer calculations and export helpers."""
