@@ -33,10 +33,19 @@ def dataset_name_available(datasets: list[Dataset], name: str, *, except_id: int
     )
 
 
-def datasets_csv(rows: list[tuple[str, float, float]]) -> str:
-    """Export all datasets in the interim long-form CSV format."""
+def wide_csv(
+    datasets: list[tuple[str, list[tuple[float, float]]]],
+    x_label: str,
+    y_label: str,
+) -> str:
+    """Export paired x/y columns for each dataset as specified in the handout."""
     buffer = StringIO(newline="")
     writer = csv.writer(buffer)
-    writer.writerow(("dataset", "x", "y"))
-    writer.writerows(rows)
+    writer.writerow([cell for name, _ in datasets for cell in (name, "")])
+    writer.writerow([cell for _ in datasets for cell in (x_label, y_label)])
+    for index in range(max((len(points) for _, points in datasets), default=0)):
+        row = []
+        for _, points in datasets:
+            row.extend(points[index] if index < len(points) else ("", ""))
+        writer.writerow(row)
     return buffer.getvalue()

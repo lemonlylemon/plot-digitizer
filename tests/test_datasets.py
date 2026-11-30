@@ -1,11 +1,10 @@
-"""Dataset isolation, names, colors, and interim CSV output."""
+"""Dataset isolation, names, colors, and handout CSV output."""
 
 import csv
 from io import StringIO
 import unittest
 
-from plot_digitizer.core import points_csv
-from plot_digitizer.datasets import dataset_name_available, datasets_csv, make_dataset
+from plot_digitizer.datasets import dataset_name_available, make_dataset, wide_csv
 
 
 class DatasetTests(unittest.TestCase):
@@ -30,19 +29,32 @@ class DatasetTests(unittest.TestCase):
         self.assertTrue(dataset_name_available(datasets, "Thermal", except_id=1))
         self.assertTrue(dataset_name_available(datasets, "Photovoltaic"))
 
-    def test_csv_includes_and_escapes_dataset_names(self) -> None:
-        output = datasets_csv([('Solar, blue', 2.5, 4.0), ("Thermal", 3.0, 5.0)])
+    def test_wide_csv_has_names_labels_and_blank_cells(self) -> None:
+        output = wide_csv([
+            ("Solar, blue", [(2.5, 4.0), (3.0, 6.0)]),
+            ("Thermal", [(8.0, 9.0)]),
+        ], "Time, hours", "Power")
         self.assertEqual(list(csv.reader(StringIO(output))), [
-            ["dataset", "x", "y"],
-            ["Solar, blue", "2.5", "4.0"],
-            ["Thermal", "3.0", "5.0"],
+            ["Solar, blue", "", "Thermal", ""],
+            ["Time, hours", "Power", "Time, hours", "Power"],
+            ["2.5", "4.0", "8.0", "9.0"],
+            ["3.0", "6.0", "", ""],
         ])
 
-    def test_selected_dataset_csv_contains_only_its_points(self) -> None:
-        output = points_csv([(2.5, 4.0)])
+    def test_selected_dataset_csv_uses_same_two_header_rows(self) -> None:
+        output = wide_csv([("Photovoltaic", [(2.5, 4.0)])], "Month", "Efficiency, %")
         self.assertEqual(list(csv.reader(StringIO(output))), [
-            ["x", "y"],
+            ["Photovoltaic", ""],
+            ["Month", "Efficiency, %"],
             ["2.5", "4.0"],
+        ])
+
+    def test_empty_dataset_keeps_its_header_pair(self) -> None:
+        output = wide_csv([("Full", [(1.0, 2.0)]), ("Empty", [])], "x", "y")
+        self.assertEqual(list(csv.reader(StringIO(output))), [
+            ["Full", "", "Empty", ""],
+            ["x", "y", "x", "y"],
+            ["1.0", "2.0", "", ""],
         ])
 
 

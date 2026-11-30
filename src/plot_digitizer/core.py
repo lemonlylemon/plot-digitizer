@@ -1,7 +1,5 @@
 """Small, UI-independent helpers for the first working digitizer."""
 
-import csv
-from io import StringIO
 import math
 
 
@@ -69,12 +67,3 @@ def pixel_to_value(
     x_fraction = (dx * yy - dy * yx) / determinant
     y_fraction = (xx * dy - xy * dx) / determinant
     return _axis_value(x_fraction, x_values, x_scale), _axis_value(y_fraction, y_values, y_scale)
-
-
-def points_csv(points: list[tuple[float, float]]) -> str:
-    """Export the first-stage, single-dataset table."""
-    buffer = StringIO(newline="")
-    writer = csv.writer(buffer)
-    writer.writerow(("x", "y"))
-    writer.writerows(points)
-    return buffer.getvalue()

@@ -8,8 +8,8 @@ import streamlit as st
 from streamlit_image_coordinates import streamlit_image_coordinates
 
 from plot_digitizer.click_canvas import show_click_canvas
-from plot_digitizer.core import pixel_to_value, points_csv, validate_calibration
-from plot_digitizer.datasets import dataset_name_available, datasets_csv, make_dataset
+from plot_digitizer.core import pixel_to_value, validate_calibration
+from plot_digitizer.datasets import dataset_name_available, make_dataset, wide_csv
 from plot_digitizer.images import decode_plot_image
 from plot_digitizer.known_points import fit_known_points
 
@@ -40,11 +40,15 @@ if st.session_state.get("image_id") != image_id:
     st.session_state.active_dataset_id = 1
     st.session_state.next_dataset_id = 2
     st.session_state.last_click_time = None
+    st.session_state.axis_x_label = "x"
+    st.session_state.axis_y_label = "y"
 
 if "datasets" not in st.session_state:
     st.session_state.datasets = [make_dataset(1, "Dataset 1")]
     st.session_state.active_dataset_id = 1
     st.session_state.next_dataset_id = 2
+st.session_state.setdefault("axis_x_label", "x")
+st.session_state.setdefault("axis_y_label", "y")
 
 image = st.session_state.image
 plot_col, controls_col = st.columns([3, 2], gap="large")
@@ -73,8 +77,10 @@ method = controls_col.radio(
 left, right = controls_col.columns(2)
 with left:
     x_scale = st.selectbox("X axis scale", ("Linear", "Logarithmic"))
+    x_label = st.text_input("X axis label", key="axis_x_label")
 with right:
     y_scale = st.selectbox("Y axis scale", ("Linear", "Logarithmic"))
+    y_label = st.text_input("Y axis label", key="axis_y_label")
 
 if x_scale == "Logarithmic" or y_scale == "Logarithmic":
     controls_col.caption("For each logarithmic axis, enter two positive values. Its midpoint represents the geometric mean, not the arithmetic mean.")
@@ -278,9 +284,10 @@ else:
 if can_digitize:
     controls_col.subheader("4. Extracted points")
     try:
-        rows = []
+        export_datasets = []
         selected_values = []
         for dataset in datasets:
+            dataset_values = []
             for point in dataset.points:
                 if method == "Known points anywhere":
                     value = known_fit.value_at(point)
@@ -291,24 +298,33 @@ if can_digitize:
                         (x_origin, x_reference_value), (y_origin, y_reference_value),
                         x_scale, y_scale,
                     )
-                rows.append((dataset.name, *value))
+                dataset_values.append(value)
                 if dataset.id == active.id:
                     selected_values.append(value)
+            export_datasets.append((dataset.name, dataset_values))
     except ValueError as error:
         controls_col.error(str(error))
     else:
         controls_col.caption(f"Showing points from {active.name}.")
-        controls_col.dataframe([{"x": x, "y": y} for x, y in selected_values], hide_index=True)
+        controls_col.dataframe(
+            [{"x": x, "y": y} for x, y in selected_values],
+            column_config={"x": x_label or "x", "y": y_label or "y"},
+            hide_index=True,
+        )
         export_scope = controls_col.radio(
             "CSV export",
             ("Current dataset", "All datasets"),
             horizontal=True,
         )
         selected_only = export_scope == "Current dataset"
+        chosen_datasets = [(active.name, selected_values)] if selected_only else export_datasets
+        if not x_label.strip() or not y_label.strip():
+            controls_col.warning("Enter both axis labels before exporting.")
         controls_col.download_button(
             "Download CSV",
-            data=points_csv(selected_values) if selected_only else datasets_csv(rows),
+            data=wide_csv(chosen_datasets, x_label.strip(), y_label.strip()),
             file_name=(f"digitized_dataset_{active.id}.csv" if selected_only else "digitized_all_datasets.csv"),
             mime="text/csv",
-            disabled=not (selected_values if selected_only else rows),
+            disabled=not (selected_values if selected_only else any(values for _, values in export_datasets))
+            or not x_label.strip() or not y_label.strip(),
         )
