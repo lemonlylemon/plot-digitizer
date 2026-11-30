@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 import streamlit as st
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-from plot_digitizer.core import pixel_to_value, points_csv
+from plot_digitizer.core import pixel_to_value, points_csv, validate_calibration
 
 
 st.set_page_config(page_title="Plot Digitizer", layout="wide")
@@ -33,15 +33,20 @@ if st.session_state.get("image_bytes") != image_bytes:
 
 image = st.session_state.image
 st.subheader("2. Set axis reference values")
-st.write("Click the axis origin, a known point on the x-axis, and a known point on the y-axis, in that order.")
+st.write("Click the axis intersection, a known point on the x-axis, and a known point on the y-axis, in that order. Slightly rotated scans are supported.")
 
 left, right = st.columns(2)
 with left:
+    x_scale = st.selectbox("X axis scale", ("Linear", "Logarithmic"))
     x_origin = st.number_input("X value at origin", value=0.0)
     x_reference_value = st.number_input("X value at x-axis reference", value=1.0)
 with right:
+    y_scale = st.selectbox("Y axis scale", ("Linear", "Logarithmic"))
     y_origin = st.number_input("Y value at origin", value=0.0)
     y_reference_value = st.number_input("Y value at y-axis reference", value=1.0)
+
+if x_scale == "Logarithmic" or y_scale == "Logarithmic":
+    st.caption("For each logarithmic axis, enter two positive values. Its midpoint represents the geometric mean, not the arithmetic mean.")
 
 calibration = st.session_state.calibration
 if st.button("Reset calibration and points"):
@@ -52,7 +57,18 @@ if st.button("Reset calibration and points"):
 if len(calibration) < 3:
     st.info(f"Next click: {('origin', 'x-axis reference', 'y-axis reference')[len(calibration)]}.")
 else:
-    st.success("Calibration set. Click data points on the graph.")
+    try:
+        validate_calibration(
+            calibration[0], calibration[1], calibration[2],
+            (x_origin, x_reference_value), (y_origin, y_reference_value),
+            x_scale, y_scale,
+        )
+    except ValueError as error:
+        calibration_error = str(error)
+        st.error(f"Calibration needs correction: {calibration_error}")
+    else:
+        calibration_error = None
+        st.success("Calibration set. Click data points on the graph.")
 
 display = image.copy()
 draw = ImageDraw.Draw(display)
@@ -73,11 +89,12 @@ if click is not None:
         point = (int(click["x"]), int(click["y"]))
         if len(calibration) < 3:
             calibration.append(point)
-        else:
+            st.rerun()
+        elif calibration_error is None:
             st.session_state.points.append(point)
-        st.rerun()
+            st.rerun()
 
-if len(calibration) == 3:
+if len(calibration) == 3 and calibration_error is None:
     st.subheader("3. Extracted points")
     try:
         values = [
@@ -85,6 +102,7 @@ if len(calibration) == 3:
                 point,
                 calibration[0], calibration[1], calibration[2],
                 (x_origin, x_reference_value), (y_origin, y_reference_value),
+                x_scale, y_scale,
             )
             for point in st.session_state.points
         ]
