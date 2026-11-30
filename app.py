@@ -1,31 +1,33 @@
 """Single-page Streamlit plot digitizer."""
 
-from io import BytesIO
+from hashlib import sha256
 
-from PIL import Image, ImageDraw
+from PIL import ImageDraw
 import streamlit as st
 from streamlit_image_coordinates import streamlit_image_coordinates
 
 from plot_digitizer.core import pixel_to_value, points_csv, validate_calibration
+from plot_digitizer.images import decode_plot_image
 
 
 st.set_page_config(page_title="Plot Digitizer", layout="wide")
 st.title("Plot Digitizer")
 st.caption("Upload a graph, mark its axes, then click points to extract their values.")
 
-uploaded = st.file_uploader("1. Upload a plot image", type=["png", "jpg", "jpeg"])
+uploaded = st.file_uploader("1. Upload a plot image", type=["png", "jpg", "jpeg", "gif", "tif", "tiff"])
 if uploaded is None:
-    st.info("Upload a PNG or JPEG image to begin.")
+    st.info("Upload a PNG, JPEG, GIF, or TIFF image to begin.")
     st.stop()
 
 image_bytes = uploaded.getvalue()
-if st.session_state.get("image_bytes") != image_bytes:
+image_id = sha256(image_bytes).hexdigest()
+if st.session_state.get("image_id") != image_id:
     try:
-        image = Image.open(BytesIO(image_bytes)).convert("RGB")
-    except (OSError, ValueError):
-        st.error("This file could not be opened as an image.")
+        image = decode_plot_image(image_bytes)
+    except ValueError as error:
+        st.error(str(error))
         st.stop()
-    st.session_state.image_bytes = image_bytes
+    st.session_state.image_id = image_id
     st.session_state.image = image
     st.session_state.calibration = []
     st.session_state.points = []
@@ -81,7 +83,7 @@ for index, point in enumerate(st.session_state.points, start=1):
     draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#1565c0", outline="white", width=2)
     draw.text((x + 7, y - 9), str(index), fill="#1565c0", stroke_width=2, stroke_fill="white")
 
-click = streamlit_image_coordinates(display, key="plot_image")
+click = streamlit_image_coordinates(display, key=f"plot_image_{image_id}")
 if click is not None:
     click_time = click.get("unix_time")
     if click_time != st.session_state.last_click_time:
