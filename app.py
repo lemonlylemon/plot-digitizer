@@ -3,9 +3,9 @@
 from hashlib import sha256
 from html import escape
 
+import pandas as pd
 from PIL import ImageDraw
 import streamlit as st
-from streamlit_image_coordinates import streamlit_image_coordinates
 
 from plot_digitizer.click_canvas import show_click_canvas
 from plot_digitizer.core import pixel_to_value, validate_calibration
@@ -39,9 +39,9 @@ if st.session_state.get("image_id") != image_id:
     st.session_state.datasets = [make_dataset(1, "Dataset 1")]
     st.session_state.active_dataset_id = 1
     st.session_state.next_dataset_id = 2
-    st.session_state.last_click_time = None
     st.session_state.axis_x_label = "x"
     st.session_state.axis_y_label = "y"
+    st.session_state.magnifier_enabled = True
 
 if "datasets" not in st.session_state:
     st.session_state.datasets = [make_dataset(1, "Dataset 1")]
@@ -49,11 +49,14 @@ if "datasets" not in st.session_state:
     st.session_state.next_dataset_id = 2
 st.session_state.setdefault("axis_x_label", "x")
 st.session_state.setdefault("axis_y_label", "y")
+st.session_state.setdefault("magnifier_enabled", True)
 
 image = st.session_state.image
 plot_col, controls_col = st.columns([3, 2], gap="large")
 plot_col.subheader("Graph")
 plot_col.caption(f"{uploaded.name} · {image.width} × {image.height} pixels")
+magnifier_enabled = plot_col.toggle("Cursor magnifier", key="magnifier_enabled")
+plot_col.caption("Move over the graph to inspect a point at 4x, then click to select it.")
 controls_col.subheader("2. Calibrate the graph")
 next_step = controls_col.empty()
 
@@ -263,36 +266,31 @@ for dataset in datasets:
         draw.text((x + 7, y - 9), str(index), fill=dataset.color, stroke_width=2, stroke_fill="white")
 
 if method == "Axis intersection and references":
-    with plot_col:
-        click = streamlit_image_coordinates(display, key=f"plot_image_{image_id}")
-    if click is not None:
-        click_time = click.get("unix_time")
-        if click_time != st.session_state.last_click_time:
-            st.session_state.last_click_time = click_time
-            point = (int(click["x"]), int(click["y"]))
-            if len(calibration) < 3:
-                calibration.append(point)
-                st.rerun()
-            elif can_digitize:
-                active.points.append(point)
-                st.rerun()
+    click_mode = "axis" if len(calibration) < 3 else "digitize"
 else:
-    with plot_col:
-        event = show_click_canvas(
-            display,
-            mode="digitize" if st.session_state.known_digitizing else "calibrate",
-            x_scale=x_scale,
-            y_scale=y_scale,
-            key=f"known_point_canvas_{image_id}",
-        )
-    if event is not None:
-        point = (int(event["x"]), int(event["y"]))
-        if event["kind"] == "known" and not st.session_state.known_digitizing:
-            known_references.append((point, float(event["xValue"]), float(event["yValue"])))
-            st.rerun()
-        elif event["kind"] == "data" and st.session_state.known_digitizing and can_digitize:
-            active.points.append(point)
-            st.rerun()
+    click_mode = "digitize" if st.session_state.known_digitizing else "calibrate"
+with plot_col:
+    event = show_click_canvas(
+        display,
+        mode=click_mode,
+        x_scale=x_scale,
+        y_scale=y_scale,
+        magnifier=magnifier_enabled,
+        key=f"plot_click_{image_id}_{method}",
+    )
+if event is not None:
+    point = (int(event["x"]), int(event["y"]))
+    if method == "Axis intersection and references" and event["kind"] == "axis" and len(calibration) < 3:
+        calibration.append(point)
+        st.rerun()
+    elif method == "Known points anywhere" and event["kind"] == "known" and not st.session_state.known_digitizing:
+        known_references.append((point, float(event["xValue"]), float(event["yValue"])))
+        st.rerun()
+    elif event["kind"] == "data" and can_digitize and (
+        method == "Axis intersection and references" or st.session_state.known_digitizing
+    ):
+        active.points.append(point)
+        st.rerun()
 
 if can_digitize:
     controls_col.subheader("4. Extracted points")
@@ -320,13 +318,21 @@ if can_digitize:
     else:
         controls_col.caption(f"Showing points from {active.name}.")
         if selected_values:
+            preview = pd.DataFrame(
+                selected_values,
+                columns=["x", "y"],
+                index=range(1, len(selected_values) + 1),
+            )
+            preview.index.name = "Point"
             controls_col.dataframe(
-                [{"x": x, "y": y} for x, y in selected_values],
+                preview,
                 column_config={
+                    "_index": st.column_config.NumberColumn(
+                        "Point", width=55, help="Point number shown on the graph"
+                    ),
                     "x": st.column_config.NumberColumn(x_label or "x", format="%.6g"),
                     "y": st.column_config.NumberColumn(y_label or "y", format="%.6g"),
                 },
-                hide_index=True,
                 height=220,
             )
         else:
