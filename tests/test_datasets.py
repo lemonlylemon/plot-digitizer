@@ -4,18 +4,18 @@ import csv
 from io import StringIO
 import unittest
 
-from plot_digitizer.datasets import dataset_name_available, make_dataset, wide_csv
+from plot_digitizer.datasets import DigitizedPoint, dataset_name_available, make_dataset, wide_csv
 
 
 class DatasetTests(unittest.TestCase):
     def test_points_belong_to_their_own_dataset(self) -> None:
         first = make_dataset(1, "Photovoltaic")
         second = make_dataset(2, "Thermal")
-        first.points.append((10, 20))
-        second.points.append((30, 40))
+        first.points.append(DigitizedPoint((10, 20)))
+        second.points.append(DigitizedPoint((30, 40)))
         first.points.pop()
         self.assertEqual(first.points, [])
-        self.assertEqual(second.points, [(30, 40)])
+        self.assertEqual(second.points, [DigitizedPoint((30, 40))])
 
     def test_colors_are_stable_and_distinct(self) -> None:
         colors = [make_dataset(index, f"Dataset {index}").color for index in range(1, 21)]

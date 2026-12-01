@@ -9,11 +9,17 @@ from plot_digitizer.core import Pixel
 
 
 @dataclass
+class DigitizedPoint:
+    pixel: Pixel
+    edited_value: tuple[float, float] | None = None
+
+
+@dataclass
 class Dataset:
     id: int
     name: str
     color: str
-    points: list[Pixel] = field(default_factory=list)
+    points: list[DigitizedPoint] = field(default_factory=list)
 
 
 def make_dataset(dataset_id: int, name: str) -> Dataset:

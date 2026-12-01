@@ -8,8 +8,9 @@ from PIL import ImageDraw
 import streamlit as st
 
 from plot_digitizer.click_canvas import show_click_canvas
-from plot_digitizer.core import pixel_to_value, validate_calibration
-from plot_digitizer.datasets import dataset_name_available, make_dataset, wide_csv
+from plot_digitizer.core import pixel_to_value, validate_calibration, value_to_pixel
+from plot_digitizer.datasets import DigitizedPoint, dataset_name_available, make_dataset, wide_csv
+from plot_digitizer.editing import edited_points
 from plot_digitizer.images import decode_plot_image
 from plot_digitizer.known_points import fit_known_points
 
@@ -42,6 +43,7 @@ if st.session_state.get("image_id") != image_id:
     st.session_state.axis_x_label = "x"
     st.session_state.axis_y_label = "y"
     st.session_state.magnifier_enabled = True
+    st.session_state.editor_version = 0
 
 if "datasets" not in st.session_state:
     st.session_state.datasets = [make_dataset(1, "Dataset 1")]
@@ -50,6 +52,15 @@ if "datasets" not in st.session_state:
 st.session_state.setdefault("axis_x_label", "x")
 st.session_state.setdefault("axis_y_label", "y")
 st.session_state.setdefault("magnifier_enabled", True)
+st.session_state.setdefault("editor_version", 0)
+st.session_state.setdefault("edit_error", None)
+
+# Keep points from an already-open Streamlit session after a code reload.
+for dataset in st.session_state.datasets:
+    dataset.points = [
+        point if isinstance(point, DigitizedPoint) else DigitizedPoint(point)
+        for point in dataset.points
+    ]
 
 image = st.session_state.image
 plot_col, controls_col = st.columns([3, 2], gap="large")
@@ -64,6 +75,7 @@ next_step = controls_col.empty()
 def clear_all_dataset_points() -> None:
     for dataset in st.session_state.datasets:
         dataset.points.clear()
+    st.session_state.editor_version += 1
 
 
 def method_changed() -> None:
@@ -198,6 +210,7 @@ def undo_dataset_point(dataset_id: int) -> None:
     dataset = next((item for item in st.session_state.datasets if item.id == dataset_id), None)
     if dataset is not None and dataset.points:
         dataset.points.pop()
+        st.session_state.editor_version += 1
 
 
 def rename_dataset(dataset_id: int, name_key: str) -> None:
@@ -249,6 +262,28 @@ with controls_col.expander("Add or rename datasets"):
 if st.session_state.get("dataset_error"):
     controls_col.error(st.session_state.dataset_error)
 
+if can_digitize:
+    if method == "Known points anywhere":
+        to_pixel = known_fit.pixel_at
+    else:
+        def to_pixel(value: tuple[float, float]) -> tuple[int, int]:
+            return value_to_pixel(
+                value, calibration[0], calibration[1], calibration[2],
+                (x_origin, x_reference_value), (y_origin, y_reference_value),
+                x_scale, y_scale,
+            )
+
+    # An edited value stays attached to its mark if calibration is adjusted later.
+    for dataset in datasets:
+        for point in dataset.points:
+            if point.edited_value is not None:
+                try:
+                    relocated = to_pixel(point.edited_value)
+                    if 0 <= relocated[0] < image.width and 0 <= relocated[1] < image.height:
+                        point.pixel = relocated
+                except ValueError:
+                    pass
+
 display = image.copy()
 draw = ImageDraw.Draw(display)
 for index, point in enumerate(calibration if method == "Axis intersection and references" else []):
@@ -261,7 +296,7 @@ for index, (point, _, _) in enumerate(known_references if method == "Known point
     draw.text((x + 8, y - 10), f"R{index}", fill="#e63946", stroke_width=2, stroke_fill="white")
 for dataset in datasets:
     for index, point in enumerate(dataset.points, start=1):
-        x, y = point
+        x, y = point.pixel
         draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=dataset.color, outline="white", width=2)
         draw.text((x + 7, y - 9), str(index), fill=dataset.color, stroke_width=2, stroke_fill="white")
 
@@ -289,7 +324,8 @@ if event is not None:
     elif event["kind"] == "data" and can_digitize and (
         method == "Axis intersection and references" or st.session_state.known_digitizing
     ):
-        active.points.append(point)
+        active.points.append(DigitizedPoint(point))
+        st.session_state.editor_version += 1
         st.rerun()
 
 if can_digitize:
@@ -300,11 +336,13 @@ if can_digitize:
         for dataset in datasets:
             dataset_values = []
             for point in dataset.points:
-                if method == "Known points anywhere":
-                    value = known_fit.value_at(point)
+                if point.edited_value is not None:
+                    value = point.edited_value
+                elif method == "Known points anywhere":
+                    value = known_fit.value_at(point.pixel)
                 else:
                     value = pixel_to_value(
-                        point,
+                        point.pixel,
                         calibration[0], calibration[1], calibration[2],
                         (x_origin, x_reference_value), (y_origin, y_reference_value),
                         x_scale, y_scale,
@@ -317,6 +355,9 @@ if can_digitize:
         controls_col.error(str(error))
     else:
         controls_col.caption(f"Showing points from {active.name}.")
+        controls_col.caption("Edit x or y below to move that numbered point on the graph. Values must map inside the image.")
+        if st.session_state.edit_error:
+            controls_col.error(st.session_state.edit_error)
         if selected_values:
             preview = pd.DataFrame(
                 selected_values,
@@ -324,8 +365,10 @@ if can_digitize:
                 index=range(1, len(selected_values) + 1),
             )
             preview.index.name = "Point"
-            controls_col.dataframe(
+            edited = controls_col.data_editor(
                 preview,
+                num_rows="fixed",
+                disabled=["_index"],
                 column_config={
                     "_index": st.column_config.NumberColumn(
                         "Point", width=55, help="Point number shown on the graph"
@@ -334,7 +377,20 @@ if can_digitize:
                     "y": st.column_config.NumberColumn(y_label or "y", format="%.6g"),
                 },
                 height=220,
+                key=f"point_editor_{image_id}_{active.id}_{st.session_state.editor_version}",
             )
+            entries = [tuple(row) for row in edited[["x", "y"]].itertuples(index=False, name=None)]
+            if entries != selected_values:
+                try:
+                    active.points = edited_points(
+                        active.points, selected_values, entries, to_pixel, image.size
+                    )
+                except ValueError as error:
+                    st.session_state.edit_error = str(error)
+                else:
+                    st.session_state.edit_error = None
+                st.session_state.editor_version += 1
+                st.rerun()
         else:
             controls_col.info("No points in this dataset yet. Click the graph to add one.")
         export_scope = controls_col.radio(

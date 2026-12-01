@@ -35,6 +35,29 @@ class KnownPointCalibration:
             raise ValueError("This point is too far outside the calibrated graph range.")
         return x_value, y_value
 
+    def pixel_at(self, value: tuple[float, float]) -> Pixel:
+        """Place an edited graph value onto the fitted image."""
+        transformed = []
+        for number, scale in zip(value, (self.x_scale, self.y_scale)):
+            if not math.isfinite(number):
+                raise ValueError("Edited coordinates must be finite numbers.")
+            if scale == "Logarithmic":
+                if number <= 0:
+                    raise ValueError("Edited values on logarithmic axes must be greater than zero.")
+                number = math.log10(number)
+            transformed.append(number)
+        matrix = np.array([
+            self.x_coefficients[:2], self.y_coefficients[:2]
+        ])
+        offset = np.array([self.x_coefficients[2], self.y_coefficients[2]])
+        try:
+            pixel = np.linalg.solve(matrix, np.array(transformed) - offset)
+        except np.linalg.LinAlgError as error:
+            raise ValueError("Known points do not define an invertible calibration.") from error
+        if not np.isfinite(pixel).all():
+            raise ValueError("Edited coordinates are too far outside the calibrated range.")
+        return round(float(pixel[0])), round(float(pixel[1]))
+
 
 def fit_known_points(
     references: list[KnownReference],
@@ -66,6 +89,8 @@ def fit_known_points(
 
     design = np.column_stack((pixels, np.ones(len(references))))
     coefficients, _, _, _ = np.linalg.lstsq(design, values, rcond=None)
+    if np.linalg.matrix_rank(coefficients[:2, :]) < 2:
+        raise ValueError("Known values must define two independent axes. Choose points with different x/y combinations.")
     predicted = design @ coefficients
     mean_error = float(np.mean(np.linalg.norm(predicted - values, axis=1)))
     return KnownPointCalibration(

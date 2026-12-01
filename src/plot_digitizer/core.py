@@ -67,3 +67,36 @@ def pixel_to_value(
     x_fraction = (dx * yy - dy * yx) / determinant
     y_fraction = (xx * dy - xy * dx) / determinant
     return _axis_value(x_fraction, x_values, x_scale), _axis_value(y_fraction, y_values, y_scale)
+
+
+def _axis_fraction(value: float, values: tuple[float, float], scale: str) -> float:
+    if not math.isfinite(value):
+        raise ValueError("Edited coordinates must be finite numbers.")
+    if scale == "Logarithmic":
+        if value <= 0:
+            raise ValueError("Edited values on logarithmic axes must be greater than zero.")
+        return (math.log10(value) - math.log10(values[0])) / (
+            math.log10(values[1]) - math.log10(values[0])
+        )
+    return (value - values[0]) / (values[1] - values[0])
+
+
+def value_to_pixel(
+    value: tuple[float, float],
+    origin: Pixel,
+    x_reference: Pixel,
+    y_reference: Pixel,
+    x_values: tuple[float, float],
+    y_values: tuple[float, float],
+    x_scale: str = "Linear",
+    y_scale: str = "Linear",
+) -> Pixel:
+    """Place an edited graph value back onto the calibrated image."""
+    validate_calibration(origin, x_reference, y_reference, x_values, y_values, x_scale, y_scale)
+    u = _axis_fraction(value[0], x_values, x_scale)
+    v = _axis_fraction(value[1], y_values, y_scale)
+    x = origin[0] + u * (x_reference[0] - origin[0]) + v * (y_reference[0] - origin[0])
+    y = origin[1] + u * (x_reference[1] - origin[1]) + v * (y_reference[1] - origin[1])
+    if not math.isfinite(x) or not math.isfinite(y):
+        raise ValueError("Edited coordinates are too far outside the calibrated range.")
+    return round(x), round(y)
