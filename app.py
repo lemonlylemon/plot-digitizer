@@ -16,11 +16,11 @@ from plot_digitizer.known_points import fit_known_points
 
 st.set_page_config(page_title="Plot Digitizer", layout="wide")
 st.title("Plot Digitizer")
-st.caption("Upload a graph, mark its axes, then click points to extract their values.")
+st.caption("Turn a graph image into x-y data: upload, calibrate, click points, and export.")
 
-uploaded = st.file_uploader("1. Upload a plot image", type=["png", "jpg", "jpeg", "gif", "tif", "tiff"])
+uploaded = st.file_uploader("1. Upload a graph", type=["png", "jpg", "jpeg", "gif", "tif", "tiff"])
 if uploaded is None:
-    st.info("Upload a PNG, JPEG, GIF, or TIFF image to begin.")
+    st.info("Start with a PNG, JPEG, GIF, or TIFF graph. Then choose a calibration method, click data points, and download the CSV.")
     st.stop()
 
 image_bytes = uploaded.getvalue()
@@ -53,7 +53,9 @@ st.session_state.setdefault("axis_y_label", "y")
 image = st.session_state.image
 plot_col, controls_col = st.columns([3, 2], gap="large")
 plot_col.subheader("Graph")
+plot_col.caption(f"{uploaded.name} · {image.width} × {image.height} pixels")
 controls_col.subheader("2. Calibrate the graph")
+next_step = controls_col.empty()
 
 
 def clear_all_dataset_points() -> None:
@@ -66,10 +68,9 @@ def method_changed() -> None:
     st.session_state.known_digitizing = False
 
 
-method = controls_col.radio(
+method = controls_col.selectbox(
     "Calibration method",
     ("Axis intersection and references", "Known points anywhere"),
-    horizontal=True,
     key="calibration_method",
     on_change=method_changed,
 )
@@ -157,12 +158,18 @@ else:
         st.session_state.known_digitizing = True
         st.rerun()
 
+if not can_digitize:
+    next_step.info("Next: finish calibration before collecting data points.")
+elif method == "Known points anywhere" and not st.session_state.known_digitizing:
+    next_step.info("Next: add more known points or select Done calibrating.")
+else:
+    next_step.info("Next: choose a dataset and click its points on the graph.")
+
 controls_col.subheader("3. Datasets")
 datasets = st.session_state.datasets
-
-
-def active_dataset():
-    return next(dataset for dataset in st.session_state.datasets if dataset.id == st.session_state.active_dataset_id)
+dataset_ids = [dataset.id for dataset in datasets]
+if st.session_state.get("active_dataset_id") not in dataset_ids:
+    st.session_state.active_dataset_id = dataset_ids[0]
 
 
 def add_dataset(name_key: str) -> None:
@@ -177,49 +184,55 @@ def add_dataset(name_key: str) -> None:
     st.session_state.dataset_error = None
 
 
-def delete_active_dataset() -> None:
-    current_id = st.session_state.active_dataset_id
-    st.session_state.datasets = [dataset for dataset in st.session_state.datasets if dataset.id != current_id]
+def delete_dataset(dataset_id: int) -> None:
+    if len(st.session_state.datasets) < 2:
+        return
+    st.session_state.datasets = [dataset for dataset in st.session_state.datasets if dataset.id != dataset_id]
     st.session_state.active_dataset_id = st.session_state.datasets[0].id
 
 
-def undo_active_point() -> None:
-    active_dataset().points.pop()
+def undo_dataset_point(dataset_id: int) -> None:
+    dataset = next((item for item in st.session_state.datasets if item.id == dataset_id), None)
+    if dataset is not None and dataset.points:
+        dataset.points.pop()
 
 
-def rename_active_dataset(name_key: str) -> None:
+def rename_dataset(dataset_id: int, name_key: str) -> None:
     name = st.session_state[name_key].strip()
-    current = active_dataset()
-    if not dataset_name_available(st.session_state.datasets, name, except_id=current.id):
+    current = next((item for item in st.session_state.datasets if item.id == dataset_id), None)
+    if current is None:
+        st.session_state.dataset_error = "That dataset is no longer available. Select a dataset and try again."
+        return
+    if not dataset_name_available(st.session_state.datasets, name, except_id=dataset_id):
         st.session_state.dataset_error = "Enter a unique, nonempty dataset name."
         return
     current.name = name
     st.session_state.dataset_error = None
 
 
-controls_col.selectbox(
+selected_id = controls_col.selectbox(
     "Active dataset for new points",
-    [dataset.id for dataset in datasets],
+    dataset_ids,
     format_func=lambda dataset_id: next(
-        dataset.name
-        for dataset in datasets if dataset.id == dataset_id
+        (dataset.name for dataset in datasets if dataset.id == dataset_id),
+        "Unavailable dataset",
     ),
     key="active_dataset_id",
 )
-active = active_dataset()
+active = next(dataset for dataset in datasets if dataset.id == selected_id)
 controls_col.caption(f"{len(active.points)} points in {active.name}.")
 legend = " ".join(
-    f'<span style="color:{dataset.color}">●</span> {escape(dataset.name)}'
+    f'<span style="white-space:nowrap;margin-right:10px"><span style="color:{dataset.color}">&#9679;</span> {escape(dataset.name)}</span>'
     for dataset in datasets
 )
-controls_col.caption("Each dataset keeps its own points and color.")
 controls_col.markdown(legend, unsafe_allow_html=True)
+controls_col.caption("Red marks show calibration; colored marks show data points.")
 
 undo_col, delete_col = controls_col.columns(2)
 with undo_col:
-    st.button("Undo last point", disabled=not active.points, on_click=undo_active_point)
+    st.button("Undo last point", disabled=not active.points, on_click=undo_dataset_point, args=(active.id,))
 with delete_col:
-    st.button("Delete dataset", disabled=len(datasets) == 1, on_click=delete_active_dataset)
+    st.button("Delete dataset", disabled=len(datasets) == 1, on_click=delete_dataset, args=(active.id,))
 
 with controls_col.expander("Add or rename datasets"):
     new_name_key = f"new_dataset_name_{st.session_state.next_dataset_id}"
@@ -229,7 +242,7 @@ with controls_col.expander("Add or rename datasets"):
     rename_key = f"rename_dataset_{active.id}"
     with st.form(f"rename_dataset_form_{active.id}"):
         st.text_input("Selected dataset name", value=active.name, key=rename_key)
-        st.form_submit_button("Save name", on_click=rename_active_dataset, args=(rename_key,))
+        st.form_submit_button("Save name", on_click=rename_dataset, args=(active.id, rename_key))
 if st.session_state.get("dataset_error"):
     controls_col.error(st.session_state.dataset_error)
 
@@ -306,11 +319,18 @@ if can_digitize:
         controls_col.error(str(error))
     else:
         controls_col.caption(f"Showing points from {active.name}.")
-        controls_col.dataframe(
-            [{"x": x, "y": y} for x, y in selected_values],
-            column_config={"x": x_label or "x", "y": y_label or "y"},
-            hide_index=True,
-        )
+        if selected_values:
+            controls_col.dataframe(
+                [{"x": x, "y": y} for x, y in selected_values],
+                column_config={
+                    "x": st.column_config.NumberColumn(x_label or "x", format="%.6g"),
+                    "y": st.column_config.NumberColumn(y_label or "y", format="%.6g"),
+                },
+                hide_index=True,
+                height=220,
+            )
+        else:
+            controls_col.info("No points in this dataset yet. Click the graph to add one.")
         export_scope = controls_col.radio(
             "CSV export",
             ("Current dataset", "All datasets"),
