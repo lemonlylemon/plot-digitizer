@@ -1,7 +1,7 @@
 [project]
 name = "plot-digitizer"
 version = "0.1.0"
-description = "Add your description here"
+description = "Streamlit app for calibrating graph images and exporting digitized data"
 readme = "README.md"
 authors = [
     { name = "Tejas Rao", email = "tejasrao980@gmail.com" }

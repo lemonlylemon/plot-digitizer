@@ -83,9 +83,10 @@ def method_changed() -> None:
     st.session_state.known_digitizing = False
 
 
-method = controls_col.selectbox(
+method = controls_col.radio(
     "Calibration method",
     ("Axis intersection and references", "Known points anywhere"),
+    horizontal=True,
     key="calibration_method",
     on_change=method_changed,
 )
