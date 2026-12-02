@@ -63,7 +63,7 @@ for dataset in st.session_state.datasets:
     ]
 
 image = st.session_state.image
-plot_col, controls_col = st.columns([3, 2], gap="large")
+plot_col, controls_col, dataset_col = st.columns([3, 1.7, 2], gap="medium")
 plot_col.subheader("Graph")
 plot_col.caption(f"{uploaded.name} · {image.width} × {image.height} pixels")
 magnifier_enabled = plot_col.toggle("Cursor magnifier", key="magnifier_enabled")
@@ -86,6 +86,7 @@ def method_changed() -> None:
 method = controls_col.radio(
     "Calibration method",
     ("Axis intersection and references", "Known points anywhere"),
+    format_func=lambda choice: "Axis references" if choice == "Axis intersection and references" else "Known points",
     horizontal=True,
     key="calibration_method",
     on_change=method_changed,
@@ -181,7 +182,7 @@ elif method == "Known points anywhere" and not st.session_state.known_digitizing
 else:
     next_step.info("Next: choose a dataset and click its points on the graph.")
 
-controls_col.subheader("3. Datasets")
+dataset_col.subheader("3. Datasets")
 datasets = st.session_state.datasets
 dataset_ids = [dataset.id for dataset in datasets]
 if st.session_state.get("active_dataset_id") not in dataset_ids:
@@ -227,7 +228,7 @@ def rename_dataset(dataset_id: int, name_key: str) -> None:
     st.session_state.dataset_error = None
 
 
-selected_id = controls_col.selectbox(
+selected_id = dataset_col.selectbox(
     "Active dataset for new points",
     dataset_ids,
     format_func=lambda dataset_id: next(
@@ -237,21 +238,21 @@ selected_id = controls_col.selectbox(
     key="active_dataset_id",
 )
 active = next(dataset for dataset in datasets if dataset.id == selected_id)
-controls_col.caption(f"{len(active.points)} points in {active.name}.")
+dataset_col.caption(f"{len(active.points)} points in {active.name}.")
 legend = " ".join(
     f'<span style="white-space:nowrap;margin-right:10px"><span style="color:{dataset.color}">&#9679;</span> {escape(dataset.name)}</span>'
     for dataset in datasets
 )
-controls_col.markdown(legend, unsafe_allow_html=True)
-controls_col.caption("Red marks show calibration; colored marks show data points.")
+dataset_col.markdown(legend, unsafe_allow_html=True)
+dataset_col.caption("Red marks show calibration; colored marks show data points.")
 
-undo_col, delete_col = controls_col.columns(2)
+undo_col, delete_col = dataset_col.columns(2)
 with undo_col:
     st.button("Undo last point", disabled=not active.points, on_click=undo_dataset_point, args=(active.id,))
 with delete_col:
     st.button("Delete dataset", disabled=len(datasets) == 1, on_click=delete_dataset, args=(active.id,))
 
-with controls_col.expander("Add or rename datasets"):
+with dataset_col.expander("Add or rename datasets"):
     new_name_key = f"new_dataset_name_{st.session_state.next_dataset_id}"
     with st.form("add_dataset_form"):
         st.text_input("New dataset name", value=f"Dataset {st.session_state.next_dataset_id}", key=new_name_key)
@@ -261,7 +262,7 @@ with controls_col.expander("Add or rename datasets"):
         st.text_input("Selected dataset name", value=active.name, key=rename_key)
         st.form_submit_button("Save name", on_click=rename_dataset, args=(active.id, rename_key))
 if st.session_state.get("dataset_error"):
-    controls_col.error(st.session_state.dataset_error)
+    dataset_col.error(st.session_state.dataset_error)
 
 if can_digitize:
     if method == "Known points anywhere":
@@ -330,7 +331,7 @@ if event is not None:
         st.rerun()
 
 if can_digitize:
-    controls_col.subheader("4. Extracted points")
+    dataset_col.subheader("4. Extracted points")
     try:
         export_datasets = []
         selected_values = []
@@ -353,12 +354,12 @@ if can_digitize:
                     selected_values.append(value)
             export_datasets.append((dataset.name, dataset_values))
     except ValueError as error:
-        controls_col.error(str(error))
+        dataset_col.error(str(error))
     else:
-        controls_col.caption(f"Showing points from {active.name}.")
-        controls_col.caption("Edit x or y below to move that numbered point on the graph. Values must map inside the image.")
+        dataset_col.caption(f"Showing points from {active.name}.")
+        dataset_col.caption("Edit x or y below to move that numbered point on the graph. Values must map inside the image.")
         if st.session_state.edit_error:
-            controls_col.error(st.session_state.edit_error)
+            dataset_col.error(st.session_state.edit_error)
         if selected_values:
             preview = pd.DataFrame(
                 selected_values,
@@ -366,7 +367,7 @@ if can_digitize:
                 index=range(1, len(selected_values) + 1),
             )
             preview.index.name = "Point"
-            edited = controls_col.data_editor(
+            edited = dataset_col.data_editor(
                 preview,
                 num_rows="fixed",
                 disabled=["_index"],
@@ -393,8 +394,8 @@ if can_digitize:
                 st.session_state.editor_version += 1
                 st.rerun()
         else:
-            controls_col.info("No points in this dataset yet. Click the graph to add one.")
-        export_scope = controls_col.radio(
+            dataset_col.info("No points in this dataset yet. Click the graph to add one.")
+        export_scope = dataset_col.radio(
             "CSV export",
             ("Current dataset", "All datasets"),
             horizontal=True,
@@ -402,8 +403,8 @@ if can_digitize:
         selected_only = export_scope == "Current dataset"
         chosen_datasets = [(active.name, selected_values)] if selected_only else export_datasets
         if not x_label.strip() or not y_label.strip():
-            controls_col.warning("Enter both axis labels before exporting.")
-        controls_col.download_button(
+            dataset_col.warning("Enter both axis labels before exporting.")
+        dataset_col.download_button(
             "Download CSV",
             data=wide_csv(chosen_datasets, x_label.strip(), y_label.strip()),
             file_name=(f"digitized_dataset_{active.id}.csv" if selected_only else "digitized_all_datasets.csv"),
